@@ -11,7 +11,8 @@
 <div class="layout">
 
   <!-- ================= drive (left) ================= -->
-  <div class="panel col-drive">
+  <div class="col-drive stack">
+  <div class="panel">
       <h2>Drive</h2>
       <div class="pad">
         <div class="slot"></div>
@@ -49,6 +50,26 @@
         </button>
       </div>
   </div>
+  <div class="panel tilt-panel" id="tilt-panel" title="Scroll or drag the wheel to aim">
+      <h2>Gun tilt</h2>
+      <div class="tilt">
+        <div class="tilt-wheel" id="tilt-wheel" role="slider" aria-label="Gun tilt"
+             aria-valuemin="0" aria-valuemax="180" aria-valuenow="90">
+          <div class="tilt-ridges" id="tilt-ridges"></div>
+          <div class="tilt-notch"></div>
+        </div>
+        <div class="tilt-gauge" title="Tilt position">
+          <div class="tilt-fill" id="tilt-fill"></div>
+          <div class="tilt-thumb" id="tilt-thumb"></div>
+        </div>
+        <div class="tilt-info">
+          <div class="tilt-angle"><span id="tilt-val">90</span>&deg;</div>
+          <div class="tilt-hint">roll the wheel: scroll over it, or drag up / down</div>
+          <button class="tilt-center" id="tilt-center">Center (90&deg;)</button>
+        </div>
+      </div>
+  </div>
+  </div>
 
   <!-- ================= video (center) ================= -->
   <div class="panel col-video">
@@ -81,7 +102,7 @@
       <div class="status">
         <div class="stat"><span class="dot" id="dot-drive"></span><span class="label">Drive</span><span class="val" id="val-drive">idle</span></div>
         <div class="stat"><span class="dot" id="dot-led"></span><span class="label">Light</span><span class="val" id="val-led">off</span></div>
-        <div class="stat"><span class="dot" id="dot-shoot"></span><span class="label">Shoot</span><span class="val" id="val-shoot">ready</span></div>
+        <div class="stat"><span class="dot" id="dot-shoot"></span><span class="label">Gun</span><span class="val" id="val-shoot">ready</span></div>
         <div class="stat"><span class="dot warn" id="dot-bridge"></span><span class="label">Bridge</span><span class="val" id="val-bridge">checking</span></div>
         <div class="stat"><span class="dot" id="dot-auto"></span><span class="label">Autonomy</span><span class="val" id="val-auto">off</span></div>
         <div class="stat"><span class="dot" id="dot-detect"></span><span class="label">Detection</span><span class="val" id="val-detect">off</span></div>
@@ -99,7 +120,9 @@
       <div class="sep"></div>
       <div class="item"><kbd>Q</kbd><kbd>E</kbd><span class="desc">light on / off</span></div>
       <div class="sep"></div>
-      <div class="item"><kbd>Space</kbd><span class="desc">shoot</span></div>
+      <div class="item"><kbd>Space</kbd><span class="desc">shoot (one shot per press)</span></div>
+      <div class="sep"></div>
+      <div class="item"><kbd>Scroll</kbd><span class="desc">gun tilt &mdash; over the tilt panel</span></div>
     </div>
   </div>
 </div>
@@ -108,6 +131,13 @@
 var ROBOT_IP = '192.168.4.1';
 function robotOrigin() {
   return 'http://' + ROBOT_IP;
+}
+// Gun ESP32 (gun_firmware/): joins the car's AP with this fixed IP.
+// Firing and tilt go only from this page to the gun -- never via the
+// bridge or autonomy.
+var GUN_IP = '192.168.4.2';
+function gunOrigin() {
+  return 'http://' + GUN_IP;
 }
 // Laptop-side backend (python -m bridge): runs YOLO and autonomy.
 var BRIDGE = 'http://localhost:8001';
@@ -168,19 +198,107 @@ function setLed(on) {
   document.getElementById('val-led').textContent = on ? 'on' : 'off';
   document.getElementById('dot-led').className = 'dot' + (on ? ' on' : '');
 }
+// ---- gun (separate ESP32 at GUN_IP) ----
+// The gun firmware sends CORS headers, so unlike the car's endpoints the
+// page can read its replies and show whether a shot actually landed.
 var shootTimer = null;
-function flashShoot() {
-  var dot = document.getElementById('dot-shoot');
-  var val = document.getElementById('val-shoot');
-  dot.className = 'dot fire';
-  val.textContent = 'firing';
+function setShoot(cls, text, holdMs) {
+  setDot('dot-shoot', cls);
+  setText('val-shoot', text);
   clearTimeout(shootTimer);
-  shootTimer = setTimeout(function () {
-    dot.className = 'dot';
-    val.textContent = 'ready';
+  if (holdMs) shootTimer = setTimeout(function () {
+    setDot('dot-shoot', '');
+    setText('val-shoot', 'ready');
     setActive('shoot', false);
-  }, 350);
+  }, holdMs);
 }
+function fireGun() {
+  setActive('shoot', true);
+  setShoot('fire', 'firing');
+  var x = new XMLHttpRequest();
+  x.open('GET', gunOrigin() + '/fire?' + Date.now(), true);
+  x.timeout = 2000;
+  x.onload = function () {
+    if (x.status === 200) setShoot('fire', 'fired', 600);
+    else if (x.status === 429) setShoot('warn', 'cooldown', 600);
+    else setShoot('off', 'error ' + x.status, 1500);
+  };
+  x.onerror = x.ontimeout = function () { setShoot('off', 'no reply', 1500); };
+  x.send();
+}
+
+// Tilt: the wheel/drag can produce dozens of events a second, so sends
+// are throttled to one per TILT_SEND_MS, always ending on the final angle.
+var TILT_MIN = 0, TILT_MAX = 180, TILT_DEFAULT = 90;
+var TILT_STEP = 3;          // degrees per wheel notch
+var TILT_WHEEL_DIR = 1;     // flip to -1 if scrolling up aims the gun down
+var TILT_SEND_MS = 50;
+var TILT_PX_PER_DEG = 1.5;  // drag distance per degree on the wheel
+var tilt = TILT_DEFAULT;
+var tiltSent = TILT_DEFAULT;
+var tiltTimer = null;
+
+function sendTilt() {
+  if (tilt === tiltSent) { tiltTimer = null; return; }
+  tiltSent = tilt;
+  var x = new XMLHttpRequest();
+  x.open('GET', gunOrigin() + '/servo?pos=' + tilt + '&t=' + Date.now(), true);
+  x.timeout = 1000;
+  x.send();
+  tiltTimer = setTimeout(sendTilt, TILT_SEND_MS);
+}
+function setTilt(deg) {
+  deg = Math.round(Math.min(TILT_MAX, Math.max(TILT_MIN, deg)));
+  if (deg === tilt) return;
+  tilt = deg;
+  renderTilt();
+  if (!tiltTimer) sendTilt();
+}
+function renderTilt() {
+  var frac = (tilt - TILT_MIN) / (TILT_MAX - TILT_MIN);
+  document.getElementById('tilt-val').textContent = tilt;
+  document.getElementById('tilt-fill').style.height = (frac * 100) + '%';
+  document.getElementById('tilt-thumb').style.bottom = 'calc(' + (frac * 100) + '% - 3px)';
+  // Ridges scroll with the angle so the drum looks like it turns.
+  document.getElementById('tilt-ridges').style.backgroundPositionY = (-tilt * TILT_PX_PER_DEG) + 'px';
+  document.getElementById('tilt-wheel').setAttribute('aria-valuenow', tilt);
+}
+
+var tiltPanel = document.getElementById('tilt-panel');
+var wheelAcc = 0;
+tiltPanel.addEventListener('wheel', function (e) {
+  e.preventDefault();       // aim, don't scroll the page
+  var dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // lines -> px
+  wheelAcc += dy;
+  // ~100px is one mouse-wheel notch; trackpads add up in small steps.
+  var notches = wheelAcc > 0 ? Math.floor(wheelAcc / 100) : Math.ceil(wheelAcc / 100);
+  if (!notches) return;
+  wheelAcc -= notches * 100;
+  setTilt(tilt - notches * TILT_STEP * TILT_WHEEL_DIR);
+}, { passive: false });
+
+// Dragging rolls the drum: relative, like a real thumbwheel -- grabbing
+// it never jumps the gun to wherever the pointer landed.
+var tiltWheel = document.getElementById('tilt-wheel');
+var dragY = null, dragStart = 0;
+tiltWheel.addEventListener('pointerdown', function (e) {
+  e.preventDefault();
+  tiltWheel.setPointerCapture(e.pointerId);
+  tiltWheel.classList.add('grab');
+  dragY = e.clientY;
+  dragStart = tilt;
+});
+tiltWheel.addEventListener('pointermove', function (e) {
+  if (dragY === null) return;
+  setTilt(dragStart + (dragY - e.clientY) / TILT_PX_PER_DEG * TILT_WHEEL_DIR);
+});
+function endDrag() { dragY = null; tiltWheel.classList.remove('grab'); }
+tiltWheel.addEventListener('pointerup', endDrag);
+tiltWheel.addEventListener('pointercancel', endDrag);
+document.getElementById('tilt-center').addEventListener('click', function () {
+  setTilt(TILT_DEFAULT);
+});
+renderTilt();
 
 // ---- modes (autonomy / detection), via the bridge ----
 // The bridge is the source of truth: the toggles show what /status and
@@ -316,9 +434,7 @@ function doCommand(cmd) {
     setActive('ledoff', true); setActive('ledon', false);
     setTimeout(function () { setActive('ledoff', false); }, 150);
   } else if (cmd === 'shoot') {
-    send('shoot');
-    setActive('shoot', true);
-    flashShoot();
+    fireGun();
   }
 }
 
