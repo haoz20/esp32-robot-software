@@ -46,7 +46,7 @@
           Light OFF<span class="badge">E</span>
         </button>
         <button class="ctl shoot wide" data-cmd="shoot">
-          &#127919; Shoot<span class="badge">Space</span>
+          <span class="icon">&#127919;</span> Shoot<span class="badge">Space</span>
         </button>
       </div>
   </div>
@@ -74,7 +74,7 @@
         <div class="tilt-info">
           <div class="tilt-angle"><span id="tilt-val">115</span>&deg;</div>
           <div class="tilt-rel" id="tilt-rel">level</div>
-          <div class="tilt-hint">scroll &uarr; aims up, scroll &darr; aims down &mdash; or drag the wheel, or click the arrows</div>
+          <div class="tilt-hint">scroll &uarr; aims up, scroll &darr; aims down &mdash; or drag the wheel, click the arrows, or press &uarr; / &darr; (1&deg; per press)</div>
           <button class="tilt-center" id="tilt-center">Level (115&deg;)</button>
         </div>
       </div>
@@ -133,6 +133,8 @@
       <div class="item"><kbd>Space</kbd><span class="desc">shoot (one shot per press)</span></div>
       <div class="sep"></div>
       <div class="item"><kbd>Scroll</kbd><span class="desc">gun tilt &mdash; over the tilt panel</span></div>
+      <div class="sep"></div>
+      <div class="item"><kbd>&uarr;</kbd><kbd>&darr;</kbd><span class="desc">gun tilt &mdash; 1&deg; per press</span></div>
     </div>
   </div>
 </div>
@@ -495,7 +497,18 @@ function doCommand(cmd) {
 var holdKeys = { KeyW: 'go', KeyS: 'back', KeyA: 'left', KeyD: 'right' };
 var tapKeys = { ShiftLeft: 'stop', KeyQ: 'ledon', KeyE: 'ledoff', Space: 'shoot' };
 
+// Arrow up/down: one degree per physical press. A held key does nothing
+// more (auto-repeat is ignored), so the gun can't run away while a key
+// is down.
+var tiltKeys = { ArrowUp: 1, ArrowDown: -1 };
+
 window.addEventListener('keydown', function (e) {
+  var tiltDir = tiltKeys[e.code];
+  if (tiltDir) {
+    e.preventDefault();        // don't scroll the page
+    if (!e.repeat) setTilt(tilt + tiltDir);
+    return;
+  }
   var hold = holdKeys[e.code];
   var tap = tapKeys[e.code];
   if (!hold && !tap) return;
