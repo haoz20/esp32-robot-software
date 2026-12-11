@@ -11,14 +11,20 @@ IPAddress gateway(192, 168, 4, 1);
 IPAddress subnet(255, 255, 255, 0);
 
 // Tilt limits: narrow these to the mount's physical range.
-#define TILT_MIN 0
-#define TILT_MAX 180
-#define TILT_DEFAULT 90
+// Measured on the mount: the gun's usable range, and the angle where it
+// sits level (also the power-on angle). Keep in step with the TILT_*
+// values in ui_laptop_control.html.
+#define TILT_MIN 80
+#define TILT_MAX 150
+#define TILT_DEFAULT 115   // level
 
 // Shots closer together than this are ignored, so a duplicate request
 // can't double-fire.
 #define FIRE_COOLDOWN_MS 300
-#define FIRE_PULSE_MS 150
+// Motor-on time per shot. 150 ms let the gearbox cycle 2-3 times (one
+// shot is ~50-75 ms). Tune: if a press gives no shot, raise by 10; if it
+// still double-fires, lower by 5-10. Re-check on a full battery.
+#define FIRE_PULSE_MS 60
 
 // Pin သတ်မှတ်ချက်များ
 #define SERVO_PIN 21   // Tilt Servo Pin
@@ -107,8 +113,8 @@ const char index_html[] PROGMEM = R"rawliteral(
     
     <div class="card">
       <p>Elevation / Pitch (Tilt)</p>
-      <p><span id="servoPos">90</span>&deg;</p>
-      <input type="range" min="0" max="180" value="90" class="slider" id="servoSlider" oninput="sendServo(this.value)">
+      <p><span id="servoPos">115</span>&deg;</p>
+      <input type="range" min="80" max="150" value="115" class="slider" id="servoSlider" oninput="sendServo(this.value)">
     </div>
 
     <button class="btn-fire" onclick="fireGun()">FIRE</button>
