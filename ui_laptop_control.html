@@ -84,10 +84,13 @@
   <!-- ================= video (center) ================= -->
   <div class="panel col-video">
     <h2>Camera stream</h2>
-    <img id="stream" alt="" style="display:none">
-    <div class="placeholder" id="placeholder">
-      <div class="big">Connecting to camera&hellip;</div>
-      <div id="streamurl"></div>
+    <div class="video-frame">
+      <img id="stream" alt="" style="display:none">
+      <div class="placeholder" id="placeholder">
+        <div class="big">Connecting to camera&hellip;</div>
+        <div id="streamurl"></div>
+      </div>
+      <div class="distance stale" id="distance" title="Ultrasonic distance (gun ESP32)">no sensor</div>
     </div>
   </div>
 
@@ -238,6 +241,48 @@ function fireGun() {
   x.onerror = x.ontimeout = function () { setShoot('off', 'no reply', 1500); };
   x.send();
 }
+
+// ---- distance (ultrasonic sensor on the gun ESP32) ----
+// The gun measures every 100 ms and /distance returns its latest reading,
+// so polling faster than that only repeats values. One request at a time:
+// the next poll is scheduled when the last one ends, so a slow gun never
+// piles up requests. With no good reply for DIST_STALE_MS the badge says
+// "no sensor" rather than keep showing an old number as if it were live.
+var DIST_POLL_MS = 200;
+var DIST_STALE_MS = 1000;
+var DIST_NEAR_CM = 20;      // below this: red
+var DIST_WARN_CM = 50;      // below this: amber; at or above: green
+var distEl = document.getElementById('distance');
+var distLastOk = 0;
+function showDistance(cm) {
+  distLastOk = Date.now();
+  if (cm === null) {
+    distEl.className = 'distance';
+    distEl.textContent = '-- cm';
+    return;
+  }
+  var level = cm < DIST_NEAR_CM ? 'near' : cm < DIST_WARN_CM ? 'warn' : 'far';
+  distEl.className = 'distance ' + level;
+  distEl.textContent = Math.round(cm) + ' cm';
+}
+function pollDistance() {
+  var x = new XMLHttpRequest();
+  x.open('GET', gunOrigin() + '/distance?' + Date.now(), true);
+  x.timeout = 800;
+  x.onload = function () {
+    if (x.status !== 200) return;
+    try { showDistance(JSON.parse(x.responseText).cm); } catch (e) {}
+  };
+  x.onloadend = function () {
+    if (Date.now() - distLastOk > DIST_STALE_MS) {
+      distEl.className = 'distance stale';
+      distEl.textContent = 'no sensor';
+    }
+    setTimeout(pollDistance, DIST_POLL_MS);
+  };
+  x.send();
+}
+pollDistance();
 
 // Tilt: the wheel/drag can produce dozens of events a second, so sends
 // are throttled to one per TILT_SEND_MS, always ending on the final angle.

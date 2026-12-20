@@ -28,6 +28,7 @@ body {
 .stack > .panel:last-child { flex: 1; }
 /* the video fills its card; the side columns set the row height */
 .col-video { display: flex; flex-direction: column; }
+.video-frame { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
 .col-video #stream,
 .col-video .placeholder { flex: 1 1 0; min-height: 0; aspect-ratio: auto; }
 .tilt-panel { display: flex; flex-direction: column; }
@@ -44,6 +45,7 @@ body {
   /* stacked layout: the video row has no side columns to size it */
   .col-video #stream,
   .col-video .placeholder { flex: none; aspect-ratio: 4 / 3; }
+  .video-frame { flex: none; }
 }
 
 .panel {
@@ -85,6 +87,26 @@ body {
   font-size: 13px;
 }
 .placeholder .big { font-size: 15px; color: #9aa1ab; }
+
+/* ultrasonic distance badge, top-right corner of the stream */
+.distance {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: rgba(16, 19, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+}
+.distance.far  { background: rgba(22, 163, 74, 0.85);  border-color: #22c55e; }
+.distance.warn { background: rgba(217, 119, 6, 0.88);  border-color: #f59e0b; }
+.distance.near { background: rgba(220, 38, 38, 0.9);   border-color: #ef4444; }
+.distance.stale { color: #9aa1ab; font-size: 12px; font-weight: 600; }
 
 /* ---- d-pad ---- */
 /* Square keys that shrink to fit the card (3 x 92px + gaps was wider than

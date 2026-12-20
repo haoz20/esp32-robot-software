@@ -30,6 +30,18 @@ IPAddress subnet(255, 255, 255, 0);
 #define SERVO_PIN 21   // Tilt Servo Pin
 #define FIRE_PIN 18    // D4184 MOSFET Trigger Pin
 
+// HC-SR04 ultrasonic sensor, facing forward next to the car's camera.
+// Powered from 3V3, so Echo is 3.3V and wires straight to the pin. If it
+// is moved to 5V, Echo needs a 1k/2k divider: 5V on a GPIO damages it.
+#define TRIG_PIN 26
+#define ECHO_PIN 27
+// One reading per period; /distance only returns the latest one, so page
+// polls never trigger extra pings.
+#define DIST_PERIOD_MS 100
+// Longest echo to wait for (~4 m). No echo by then = nothing in range.
+// Also the most a reading can block loop(), so keep it short.
+#define ECHO_TIMEOUT_US 25000
+
 Servo tiltServo;
 WebServer server(80);
 
@@ -137,6 +149,20 @@ unsigned long lastFireMs = 0;
 bool hasFired = false;
 
 // Lets the laptop page read replies (it is served from another origin).
+float lastDistanceCm = -1;   // -1: nothing in range / no reading yet
+unsigned long lastDistanceMs = 0;
+
+void measureDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  unsigned long us = pulseIn(ECHO_PIN, HIGH, ECHO_TIMEOUT_US);
+  // Sound covers 1 cm and back in ~58 us.
+  lastDistanceCm = us ? us / 58.0 : -1;
+}
+
 void sendCors() {
   server.sendHeader("Access-Control-Allow-Origin", "*");
 }
@@ -175,6 +201,19 @@ void handleFire() {
   server.send(200, "text/plain", "Fired");
 }
 
+// Latest distance as JSON: {"cm":42.3}, or {"cm":null} when nothing is
+// in range.
+void handleDistance() {
+  sendCors();
+  server.sendHeader("Cache-Control", "no-store");
+  if (lastDistanceCm < 0) {
+    server.send(200, "application/json", "{\"cm\":null}");
+  } else {
+    server.send(200, "application/json",
+                "{\"cm\":" + String(lastDistanceCm, 1) + "}");
+  }
+}
+
 void connectWiFi() {
   Serial.print("Connecting to ");
   Serial.println(ssid);
@@ -200,6 +239,10 @@ void setup() {
   pinMode(FIRE_PIN, OUTPUT);
   digitalWrite(FIRE_PIN, LOW); // စတင်ချိန်တွင် မီးခတ်မော်တာကို ပိတ်ထားမည်
 
+  pinMode(TRIG_PIN, OUTPUT);
+  digitalWrite(TRIG_PIN, LOW);
+  pinMode(ECHO_PIN, INPUT);
+
   // Servo Setup
   tiltServo.attach(SERVO_PIN);
   tiltServo.write(TILT_DEFAULT);
@@ -215,6 +258,7 @@ void setup() {
   server.on("/", handleRoot);
   server.on("/servo", handleServo);
   server.on("/fire", handleFire);
+  server.on("/distance", handleDistance);
 
   server.begin();
   Serial.println("HTTP Server Started.");
@@ -224,6 +268,11 @@ unsigned long lastWiFiCheckMs = 0;
 
 void loop() {
   server.handleClient();
+
+  if (millis() - lastDistanceMs >= DIST_PERIOD_MS) {
+    lastDistanceMs = millis();
+    measureDistance();
+  }
 
   // Rejoin if the car was off at boot or the link dropped
   if (millis() - lastWiFiCheckMs > 5000) {
